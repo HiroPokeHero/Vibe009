@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LabSim - 実験室シミュレーター</title>
+    
+    <script>window.process = { env: { NODE_ENV: 'production' } };</script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #f8fafc; /* slate-50 */
+        }
+        .animate-pulse-slow {
+            animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: .7; }
+        }
+    </style>
+    
+    <script>
+        // Tailwind configuration
+        window.tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        emerald: { 50: '#ecfdf5', 100: '#d1fae5', 200: '#a7f3d0', 300: '#6ee7b7', 400: '#34d399', 500: '#10b981', 600: '#059669', 700: '#047857', 800: '#065f46', 900: '#064e3b' }
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-slate-50 text-slate-800">
+    <div id="root"></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+    
+    <script src="https://unpkg.com/lucide-react@0.344.0/dist/umd/lucide-react.js"></script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useCallback, useMemo } = React;
+        
+        // 【安全なアイコン取得関数】(Lucideフェイルセーフ)
+        const getIcon = (name) => {
+            const lr = window.lucide || window.LucideReact || window.lucideReact;
+            const icons = lr ? (lr.icons || lr) : {};
+            const IconComp = icons[name] || (lr && lr[name]);
+            if (IconComp) return IconComp;
+            
+            return function FallbackIcon(props) {
+                const p = props || {};
+                const s = p.size || 16;
+                const c = p.className || '';
+                return (
+                    <div 
+                        style={{ width: s, height: s, display: 'inline-flex' }} 
+                        className={`bg-slate-200 rounded flex items-center justify-center text-[10px] font-bold text-slate-500 ${c}`}
+                    >
+                        {name.charAt(0)}
+                    </div>
+                );
+            };
+        };
+
+        const LayoutDashboard = getIcon('LayoutDashboard');
+        // ★ 修正箇所1: Map を MapIcon に変更してJavaScript標準機能を保護
+        const MapIcon = getIcon('Map');
+        const Activity = getIcon('Activity');
+        const Coins = getIcon('Coins');
+        const Play = getIcon('Play');
+        const Pause = getIcon('Pause');
+        const CheckCircle = getIcon('CheckCircle');
+        const Clock = getIcon('Clock');
+        const User = getIcon('User');
+        const Briefcase = getIcon('Briefcase');
+        const Coffee = getIcon('Coffee');
+        const Home = getIcon('Home');
+        const Monitor = getIcon('Monitor');
+        const Zap = getIcon('Zap');
+        const UserPlus = getIcon('UserPlus');
+        const ArrowUpCircle = getIcon('ArrowUpCircle');
+        const FlaskConical = getIcon('FlaskConical');
+        const Wrench = getIcon('Wrench');
+        const Trash2 = getIcon('Trash2');
+        const Package = getIcon('Package');
+        const Cpu = getIcon('Cpu');
+        const Star = getIcon('Star');
+
+        // --- Constants ---
+        const LEVEL_UP_EXP = 100;
+        const INITIAL_EMPLOYEES = [
+            { id: 'e1', name: '佐藤 健太', level: 1, exp: 0, status: 'IDLE', location: 'OFFICE', currentExperimentId: null },
+            { id: 'e2', name: '鈴木 美咲', level: 3, exp: 250, status: 'IDLE', location: 'OFFICE', currentExperimentId: null },
+            { id: 'e3', name: '高橋 誠', level: 5, exp: 800, status: 'IDLE', location: 'OFFICE', currentExperimentId: null },
+        ];
+        const INITIAL_EXPERIMENTS = [
+            { id: 'exp1', name: '新素材の引張試験', type: '強度試験', prepDuration: 20, execDuration: 50, cleanDuration: 10, currentPhase: 'REQUESTED', currentPhaseProgress: 0, assignedEmployeeId: null, factorySlot: null },
+            { id: 'exp2', name: '熱伝導率測定', type: '熱特性試験', prepDuration: 10, execDuration: 30, cleanDuration: 10, currentPhase: 'REQUESTED', currentPhaseProgress: 0, assignedEmployeeId: null, factorySlot: null },
+            { id: 'exp3', name: '長期耐久性テスト', type: '耐久試験', prepDuration: 30, execDuration: 100, cleanDuration: 20, currentPhase: 'REQUESTED', currentPhaseProgress: 0, assignedEmployeeId: null, factorySlot: null },
+        ];
+
+        // --- Components ---
+
+        const EmployeeAvatar = ({ emp }) => {
+            let Icon = User;
+            let colorClass = 'bg-slate-100 text-slate-600 border-slate-200';
+            let label = '待機';
+
+            if (emp.status === 'ANALYZING') {
+                Icon = Monitor;
+                colorClass = 'bg-blue-100 text-blue-700 border-blue-200';
+                label = '解析中';
+            } else if (emp.status === 'PREPARING') {
+                Icon = Wrench;
+                colorClass = 'bg-amber-100 text-amber-700 border-amber-200';
+                label = '準備中';
+            } else if (emp.status === 'EXPERIMENTING') {
+                Icon = FlaskConical;
+                colorClass = 'bg-emerald-100 text-emerald-700 border-emerald-200';
+                label = '実験中';
+            } else if (emp.status === 'CLEANING') {
+                Icon = Trash2;
+                colorClass = 'bg-teal-100 text-teal-700 border-teal-200';
+                label = '片付中';
+            } else if (emp.status === 'RESTING') {
+                Icon = Coffee;
+                colorClass = 'bg-orange-100 text-orange-700 border-orange-200';
+                label = '休憩中';
+            } else if (emp.status === 'VACATION') {
+                Icon = Home;
+                colorClass = 'bg-indigo-100 text-indigo-700 border-indigo-200';
+                label = '休暇中';
+            }
+
+            return (
+                <div className="flex flex-col items-center justify-center p-1">
+                    <div className={`w-10 h-10 rounded-full border-2 flex items-center justify-center shadow-sm mb-1 ${colorClass}`}>
+                        <Icon size={20} />
+                    </div>
+                    <span className="text-[10px] font-medium text-slate-700 bg-white/90 px-1 rounded shadow-sm">{emp.name}</span>
+                    <span className="text-[9px] text-slate-500 bg-white/80 px-1 rounded mt-0.5">{label} (Lv.{emp.level})</span>
+                </div>
+            );
+        };
+
+        const Equipment = ({ phase, level }) => {
+            const renderStars = () => (
+                <div className="absolute -top-3 left-1/2 -translate-x-1/2 flex gap-0.5 bg-white/90 px-1.5 py-0.5 rounded-full shadow-sm border border-yellow-200 z-20">
+                    {Array.from({ length: Math.min(level, 5) }).map((_, i) => (
+                        <Star key={i} size={8} className="text-yellow-500 fill-yellow-500" />
+                    ))}
+                    {level > 5 && <span className="text-[8px] font-bold text-yellow-600 ml-0.5">+{level-5}</span>}
+                </div>
+            );
+
+            if (phase === 'PREPARING') return (
+                <div className="w-16 h-16 bg-amber-100 border-2 border-amber-300 rounded-xl flex items-center justify-center shadow-sm relative mt-3">
+                    {renderStars()}
+                    <Package size={32} className="text-amber-600 animate-pulse" />
+                    <div className="absolute -bottom-2 -right-2 w-6 h-6 bg-amber-50 rounded-full border border-amber-200 flex items-center justify-center">
+                        <Wrench size={12} className="text-amber-500" />
+                    </div>
+                </div>
+            );
+            if (phase === 'EXPERIMENTING') return (
+                <div className="w-20 h-20 bg-emerald-100 border-2 border-emerald-400 rounded-xl flex items-center justify-center shadow-[0_0_15px_rgba(52,211,153,0.4)] relative mt-3">
+                    {renderStars()}
+                    <Cpu size={40} className="text-emerald-600 animate-bounce" />
+                    <div className="absolute -top-2 -right-2 w-6 h-6 bg-emerald-50 rounded-full border border-emerald-200 flex items-center justify-center">
+                        <FlaskConical size={12} className="text-emerald-500" />
+                    </div>
+                </div>
+            );
+            if (phase === 'CLEANING') return (
+                <div className="w-16 h-16 bg-teal-50 border-2 border-teal-200 rounded-xl flex items-center justify-center opacity-80 relative mt-3">
+                    {renderStars()}
+                    <Trash2 size={32} className="text-teal-500" />
+                </div>
+            );
+            return null;
+        };
+
+        const VisualView = ({ employees, experiments, equipmentLevels, labLevel }) => {
+            const officeEmps = employees.filter(e => e.location === 'OFFICE');
+            const breakRoomEmps = employees.filter(e => e.location === 'BREAK_ROOM');
+            const homeEmps = employees.filter(e => e.location === 'HOME');
+
+            const maxSlots = labLevel * 3;
+            const factorySlots = Array.from({ length: maxSlots }, (_, i) => i);
+            const deskCount = Math.max(maxSlots, officeEmps.length);
+
+            return (
+                <div className="bg-slate-50 rounded-2xl border border-slate-200 p-6 min-h-[600px] flex flex-col gap-6">
+                    <div className="grid grid-cols-3 gap-6">
+                        <div className="col-span-2 bg-white rounded-xl border-2 border-blue-100 shadow-sm overflow-hidden flex flex-col relative">
+                            <div className="bg-blue-50/50 border-b border-blue-100 px-4 py-2 flex items-center gap-2">
+                                <Monitor size={16} className="text-blue-600" />
+                                <h3 className="font-semibold text-blue-800 text-sm">設計・解析オフィス</h3>
+                            </div>
+                            <div className="p-6 grid grid-cols-3 gap-6 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjAiIGhlaWdodD0iMjAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGNpcmNsZSBjeD0iMiIgY3k9IjIiIHI9IjEiIGZpbGw9IiNlMmU4ZjAiLz48L3N2Zz4=')]">
+                                {Array.from({ length: deskCount }).map((_, i) => {
+                                    const emp = officeEmps[i];
+                                    return (
+                                        <div key={i} className="h-28 bg-white/80 backdrop-blur-sm rounded-lg border border-slate-200 shadow-sm flex flex-col items-center justify-end pb-2 relative">
+                                            <div className="absolute top-3 w-20 h-8 bg-slate-100 rounded border border-slate-200 flex items-center justify-center shadow-inner">
+                                                <Monitor size={16} className="text-slate-400" />
+                                            </div>
+                                            {emp && <div className="z-10 translate-y-2"><EmployeeAvatar emp={emp} /></div>}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+
+                        <div className="col-span-1 bg-white rounded-xl border-2 border-orange-100 shadow-sm overflow-hidden flex flex-col relative">
+                            <div className="bg-orange-50/50 border-b border-orange-100 px-4 py-2 flex items-center gap-2">
+                                <Coffee size={16} className="text-orange-600" />
+                                <h3 className="font-semibold text-orange-800 text-sm">休憩室</h3>
+                            </div>
+                            <div className="flex-1 p-4 flex flex-wrap content-start gap-4 overflow-y-auto">
+                                {breakRoomEmps.map(emp => <EmployeeAvatar key={emp.id} emp={emp} />)}
+                                {breakRoomEmps.length === 0 && <div className="w-full text-center text-slate-400 text-sm mt-8">誰もいません</div>}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="bg-white rounded-xl border-2 border-emerald-100 shadow-sm overflow-hidden flex flex-col flex-1 relative">
+                        <div className="bg-emerald-50/50 border-b border-emerald-100 px-4 py-2 flex items-center gap-2">
+                            <FlaskConical size={16} className="text-emerald-600" />
+                            <h3 className="font-semibold text-emerald-800 text-sm">実験工場</h3>
+                        </div>
+                        <div className="p-6 grid grid-cols-3 gap-6 bg-slate-50/50">
+                            {factorySlots.map(slot => {
+                                const exp = experiments.find(e => e.factorySlot === slot);
+                                const emp = exp ? employees.find(e => e.id === exp.assignedEmployeeId) : null;
+                                return (
+                                    <div key={slot} className="h-40 rounded-xl border-2 border-dashed border-emerald-200 bg-emerald-50/30 flex items-center justify-center relative transition-all">
+                                        {exp ? (
+                                            <>
+                                                <div className="absolute top-2 left-2 max-w-[80%] truncate text-[10px] font-bold text-emerald-700 bg-emerald-100 border border-emerald-200 px-2 py-1 rounded shadow-sm z-10">
+                                                    {exp.name}
+                                                </div>
+                                                <div className="flex items-center gap-4">
+                                                    <Equipment phase={exp.currentPhase} level={equipmentLevels[exp.type] || 1} />
+                                                    {emp && <EmployeeAvatar emp={emp} />}
+                                                </div>
+                                            </>
+                                        ) : (
+                                            <span className="text-emerald-300/70 text-sm font-medium">空きスペース</span>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {homeEmps.length > 0 && (
+                        <div className="flex gap-2 items-center text-sm text-slate-500 bg-white p-3 rounded-xl border border-slate-200">
+                            <Home size={16} />
+                            <span>休暇中: {homeEmps.map(e => e.name).join(', ')}</span>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const Dashboard = ({ employees, experiments, funds, equipmentLevels, labLevel, maxSlots, onAssign, onSetStatus, onUpgradeEquipment, onHireEmployee, onUpgradeLab }) => {
+            const requestedExps = experiments.filter(e => e.currentPhase === 'REQUESTED');
+            const activeExps = experiments.filter(e => !['REQUESTED', 'COMPLETED'].includes(e.currentPhase));
+            
+            const activeCount = activeExps.length;
+            const canAssign = activeCount < maxSlots;
+
+            return (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div className="lg:col-span-1 space-y-6">
+                        <div className="bg-white rounded-2xl shadow-sm border border-emerald-100 p-6">
+                            <h2 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
+                                <User size={20} className="text-emerald-600" />
+                                従業員管理
+                            </h2>
+                            <div className="space-y-4">
+                                {employees.map(emp => (
+                                    <div key={emp.id} className="p-4 rounded-xl border border-slate-100 bg-slate-50/50 hover:bg-slate-50 transition-colors">
+                                        <div className="flex justify-between items-start mb-2">
+                                            <div>
+                                                <h3 className="font-medium text-slate-800">{emp.name}</h3>
+                                                <p className="text-xs text-slate-500">Lv.{emp.level} (EXP: {emp.exp})</p>
+                                            </div>
+                                            <span className={`text-xs px-2 py-1 rounded-full font-medium ${
+                                                emp.status === 'IDLE' ? 'bg-slate-100 text-slate-600' :
+                                                emp.status === 'RESTING' ? 'bg-amber-100 text-amber-700' :
+                                                emp.status === 'VACATION' ? 'bg-indigo-100 text-indigo-700' :
+                                                'bg-emerald-100 text-emerald-700'
+                                            }`}>
+                                                {emp.status}
+                                            </span>
+                                        </div>
+                                        <div className="w-full bg-slate-200 rounded-full h-1.5 mb-3">
+                                            <div className="bg-emerald-400 h-1.5 rounded-full" style={{ width: `${(emp.exp % (emp.level * 100)) / (emp.level * 100) * 100}%` }}></div>
+                                        </div>
+                                        <div className="flex flex-wrap gap-2 mt-3">
+                                            <button onClick={() => onSetStatus(emp.id, 'ANALYZING', 'OFFICE')} disabled={!['IDLE', 'RESTING'].includes(emp.status)} className="flex-1 min-w-[60px] flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-medium rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"><Monitor size={12} /> 解析</button>
+                                            <button onClick={() => onSetStatus(emp.id, 'RESTING', 'BREAK_ROOM')} disabled={!['IDLE', 'ANALYZING', 'RESTING'].includes(emp.status)} className="flex-1 min-w-[60px] flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-medium rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"><Coffee size={12} /> 休憩</button>
+                                            <button onClick={() => onSetStatus(emp.id, 'VACATION', 'HOME')} disabled={!['IDLE', 'ANALYZING', 'RESTING', 'VACATION'].includes(emp.status)} className="flex-1 min-w-[60px] flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-medium rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"><Home size={12} /> 休暇</button>
+                                            <button onClick={() => onSetStatus(emp.id, 'IDLE', 'OFFICE')} disabled={!['RESTING', 'VACATION', 'ANALYZING'].includes(emp.status)} className="flex-1 min-w-[60px] flex items-center justify-center gap-1 py-1.5 px-2 text-xs font-medium rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"><Briefcase size={12} /> 待機</button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="mt-4 pt-4 border-t border-slate-100">
+                                <button onClick={onHireEmployee} disabled={funds < employees.length * 5000} className="w-full flex items-center justify-center gap-2 py-2 px-4 text-sm font-medium rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+                                    <UserPlus size={16} /> 新規雇用 ({employees.length * 5000}G)
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="bg-white rounded-2xl shadow-sm border border-emerald-100 p-6">
+                            <h2 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
+                                <Zap size={20} className="text-emerald-600" /> アップグレード
+                            </h2>
+                            <div className="mb-6 pb-6 border-b border-slate-100">
+                                <div className="flex items-center justify-between p-4 rounded-xl border border-emerald-200 bg-emerald-50/50">
+                                    <div>
+                                        <div className="font-bold text-emerald-800 flex items-center gap-2">実験室拡張 <span className="text-xs bg-emerald-200 text-emerald-800 px-2 py-0.5 rounded-full">Lv.{labLevel}</span></div>
+                                        <div className="text-xs text-emerald-600 mt-1">同時実験枠: {maxSlots} → {maxSlots + 3}</div>
+                                    </div>
+                                    <button onClick={onUpgradeLab} disabled={funds < labLevel * 10000} className="flex items-center gap-1 px-3 py-2 text-sm font-bold rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm">
+                                        <ArrowUpCircle size={16} /> {labLevel * 10000}G
+                                    </button>
+                                </div>
+                            </div>
+                            <h3 className="text-sm font-medium text-slate-600 mb-3">設備アップグレード</h3>
+                            <div className="space-y-3">
+                                {Object.entries(equipmentLevels).map(([type, level]) => {
+                                    const cost = level * 2000;
+                                    const canUpgrade = funds >= cost;
+                                    return (
+                                        <div key={type} className="flex items-center justify-between p-3 rounded-xl border border-slate-100 bg-slate-50/50 hover:border-emerald-100 transition-colors">
+                                            <div>
+                                                <div className="font-medium text-slate-800 text-sm">{type} <span className="text-[10px] text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded-full ml-1">Lv.{level}</span></div>
+                                                <div className="text-[10px] text-slate-500 mt-1">効率 +{((level - 1) * 50)}%</div>
+                                            </div>
+                                            <button onClick={() => onUpgradeEquipment(type)} disabled={!canUpgrade} className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+                                                <Coins size={12} /> {cost}
+                                            </button>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="lg:col-span-2 space-y-6">
+                        <div className="bg-white rounded-2xl shadow-sm border border-emerald-100 p-6">
+                            <h2 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
+                                <Play size={20} className="text-emerald-600" /> 進行中の実験
+                            </h2>
+                            {activeExps.length === 0 ? (
+                                <p className="text-sm text-slate-500 text-center py-8">進行中の実験はありません</p>
+                            ) : (
+                                <div className="space-y-4">
+                                    {activeExps.map(exp => {
+                                        const emp = employees.find(e => e.id === exp.assignedEmployeeId);
+                                        let totalDuration = 0;
+                                        let currentProgress = 0;
+                                        let phaseLabel = '';
+                                        if (exp.currentPhase === 'PREPARING') { totalDuration = exp.prepDuration; currentProgress = exp.currentPhaseProgress; phaseLabel = '準備中'; }
+                                        else if (exp.currentPhase === 'EXPERIMENTING') { totalDuration = exp.execDuration; currentProgress = exp.currentPhaseProgress; phaseLabel = '実験中'; }
+                                        else if (exp.currentPhase === 'CLEANING') { totalDuration = exp.cleanDuration; currentProgress = exp.currentPhaseProgress; phaseLabel = '片付け中'; }
+                                        const progressPercent = Math.min(100, Math.round((currentProgress / totalDuration) * 100));
+                                        return (
+                                            <div key={exp.id} className="p-4 rounded-xl border border-emerald-100 bg-emerald-50/30">
+                                                <div className="flex justify-between items-start mb-2">
+                                                    <div><h3 className="font-medium text-slate-800">{exp.name}</h3><p className="text-xs text-slate-500">{exp.type} • 担当: {emp ? emp.name : '不明'}</p></div>
+                                                    <span className="text-xs px-2 py-1 rounded-full font-medium bg-emerald-100 text-emerald-700">{phaseLabel}</span>
+                                                </div>
+                                                <div className="mt-3">
+                                                    <div className="flex justify-between text-xs text-slate-500 mb-1"><span>進行度</span><span>{progressPercent}%</span></div>
+                                                    <div className="w-full bg-slate-200 rounded-full h-2"><div className="bg-emerald-500 h-2 rounded-full transition-all duration-500 ease-linear" style={{ width: `${progressPercent}%` }}></div></div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="bg-white rounded-2xl shadow-sm border border-emerald-100 p-6">
+                            <h2 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
+                                <Clock size={20} className="text-emerald-600" /> 依頼された実験
+                            </h2>
+                            {requestedExps.length === 0 ? (
+                                <p className="text-sm text-slate-500 text-center py-8">待機中の依頼はありません</p>
+                            ) : (
+                                <div className="space-y-4">
+                                    {requestedExps.map(exp => (
+                                        <div key={exp.id} className="p-4 rounded-xl border border-slate-200 flex items-center justify-between hover:border-emerald-200 transition-colors">
+                                            <div><h3 className="font-medium text-slate-800">{exp.name}</h3><p className="text-xs text-slate-500">{exp.type} • 準備:{exp.prepDuration} 実施:{exp.execDuration} 片付:{exp.cleanDuration}</p></div>
+                                            <div className="flex gap-2">
+                                                {canAssign ? (
+                                                    employees.filter(e => e.status === 'IDLE').map(emp => (
+                                                        <button key={emp.id} onClick={() => onAssign(exp.id, emp.id)} className="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors">{emp.name}にアサイン</button>
+                                                    ))
+                                                ) : (
+                                                    <span className="text-xs text-amber-600 font-medium px-2 py-1 bg-amber-50 rounded-lg border border-amber-200">工場満杯 ({activeCount}/{maxSlots})</span>
+                                                )}
+                                                {canAssign && employees.filter(e => e.status === 'IDLE').length === 0 && (<span className="text-xs text-slate-400 px-2 py-1">待機中の従業員なし</span>)}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        function App() {
+            const [view, setView] = useState('DASHBOARD');
+            const [employees, setEmployees] = useState(INITIAL_EMPLOYEES);
+            const [experiments, setExperiments] = useState(INITIAL_EXPERIMENTS);
+            const [funds, setFunds] = useState(2000);
+            const [equipmentLevels, setEquipmentLevels] = useState({
+                '強度試験': 1, '熱特性試験': 1, '耐久試験': 1, '成分分析': 1, '環境試験': 1,
+            });
+            const [labLevel, setLabLevel] = useState(1);
+            const maxSlots = labLevel * 3;
+            const [tick, setTick] = useState(0);
+            const [isRunning, setIsRunning] = useState(true);
+
+            useEffect(() => {
+                if (!isRunning) return;
+                const interval = setInterval(() => {
+                    setTick(t => t + 1);
+                    setExperiments(prevExps => {
+                        let expsChanged = false;
+                        const nextExps = [...prevExps];
+                        const empUpdates = {};
+                        for (let i = 0; i < nextExps.length; i++) {
+                            const exp = nextExps[i];
+                            if (['REQUESTED', 'COMPLETED'].includes(exp.currentPhase) || !exp.assignedEmployeeId) continue;
+                            expsChanged = true;
+                            const emp = employees.find(e => e.id === exp.assignedEmployeeId);
+                            if (!emp) continue;
+                            const eqLevel = equipmentLevels[exp.type] || 1;
+                            const progressStep = (1 + (emp.level * 0.2)) * (1 + ((eqLevel - 1) * 0.5)); 
+                            let newProgress = exp.currentPhaseProgress + progressStep;
+                            let newPhase = exp.currentPhase;
+                            if (exp.currentPhase === 'PREPARING' && newProgress >= exp.prepDuration) { newPhase = 'EXPERIMENTING'; newProgress = 0; empUpdates[emp.id] = { status: 'EXPERIMENTING', location: 'FACTORY' }; }
+                            else if (exp.currentPhase === 'EXPERIMENTING' && newProgress >= exp.execDuration) { newPhase = 'CLEANING'; newProgress = 0; empUpdates[emp.id] = { status: 'CLEANING', location: 'FACTORY' }; }
+                            else if (exp.currentPhase === 'CLEANING' && newProgress >= exp.cleanDuration) {
+                                newPhase = 'COMPLETED'; newProgress = 0;
+                                const expGain = 50 + (exp.prepDuration + exp.execDuration + exp.cleanDuration) / 2;
+                                let newExp = emp.exp + expGain;
+                                let newLevel = emp.level;
+                                while (newExp >= newLevel * LEVEL_UP_EXP) { newExp -= newLevel * LEVEL_UP_EXP; newLevel++; }
+                                empUpdates[emp.id] = { status: 'IDLE', location: 'OFFICE', currentExperimentId: null, exp: newExp, level: newLevel };
+                                const earnedFunds = 1000 + (exp.prepDuration + exp.execDuration + exp.cleanDuration) * 10;
+                                setFunds(f => f + earnedFunds);
+                                nextExps[i] = { ...exp, currentPhase: newPhase, currentPhaseProgress: newProgress, assignedEmployeeId: null, factorySlot: null };
+                                continue;
+                            }
+                            nextExps[i] = { ...exp, currentPhase: newPhase, currentPhaseProgress: newProgress };
+                        }
+                        if (Object.keys(empUpdates).length > 0) {
+                            setEmployees(prevEmps => prevEmps.map(e => empUpdates[e.id] ? { ...e, ...empUpdates[e.id] } : e));
+                        }
+                        return expsChanged ? nextExps : prevExps;
+                    });
+                }, 1000);
+                return () => clearInterval(interval);
+            }, [isRunning, employees, equipmentLevels]);
+
+            const handleAssign = useCallback((expId, empId) => {
+                setExperiments(prev => {
+                    const activeSlots = prev.map(e => e.factorySlot).filter(s => s !== null);
+                    let slot = 0;
+                    while (activeSlots.includes(slot)) slot++;
+                    if (slot >= maxSlots) return prev;
+                    return prev.map(exp => exp.id === expId ? { ...exp, currentPhase: 'PREPARING', currentPhaseProgress: 0, assignedEmployeeId: empId, factorySlot: slot } : exp);
+                });
+                setEmployees(prev => prev.map(emp => emp.id === empId ? { ...emp, status: 'PREPARING', location: 'FACTORY', currentExperimentId: expId } : emp));
+            }, [maxSlots]);
+
+            const handleSetStatus = useCallback((empId, status, location) => {
+                setEmployees(prev => prev.map(emp => emp.id === empId ? { ...emp, status, location } : emp));
+            }, []);
+
+            const handleUpgradeEquipment = useCallback((type) => {
+                const currentLevel = equipmentLevels[type] || 1;
+                const cost = currentLevel * 2000;
+                if (funds >= cost) { setFunds(f => f - cost); setEquipmentLevels(prev => ({ ...prev, [type]: currentLevel + 1 })); }
+            }, [funds, equipmentLevels]);
+
+            const handleHireEmployee = useCallback(() => {
+                const cost = employees.length * 5000;
+                if (funds >= cost) {
+                    setFunds(f => f - cost);
+                    const firstNames = ['佐藤', '鈴木', '高橋', '田中', '伊藤', '渡辺', '山本', '中村', '小林', '加藤', '吉田', '山田', '佐々木', '山口', '松本'];
+                    const newEmp = { id: `emp_${Date.now()}`, name: `${firstNames[Math.floor(Math.random() * firstNames.length)]} 研究員`, level: 1, exp: 0, status: 'IDLE', location: 'OFFICE', currentExperimentId: null };
+                    setEmployees(prev => [...prev, newEmp]);
+                }
+            }, [funds, employees.length]);
+
+            const handleUpgradeLab = useCallback(() => {
+                const cost = labLevel * 10000;
+                if (funds >= cost) { setFunds(f => f - cost); setLabLevel(l => l + 1); }
+            }, [funds, labLevel]);
+
+            useEffect(() => {
+                if (!isRunning || tick % 30 !== 0 || tick === 0) return;
+                const types = ['強度試験', '熱特性試験', '耐久試験', '成分分析', '環境試験'];
+                const names = ['新素材A', 'プロトタイプB', '量産品C', '競合製品D', '改良型E'];
+                const type = types[Math.floor(Math.random() * types.length)];
+                const newExp = { id: `exp_${Date.now()}`, name: `${names[Math.floor(Math.random() * names.length)]}の${type}`, type, prepDuration: 10 + Math.floor(Math.random() * 20), execDuration: 20 + Math.floor(Math.random() * 50), cleanDuration: 5 + Math.floor(Math.random() * 15), currentPhase: 'REQUESTED', currentPhaseProgress: 0, assignedEmployeeId: null, factorySlot: null };
+                setExperiments(prev => [...prev, newExp]);
+            }, [tick, isRunning]);
+
+            return (
+                <div className="min-h-screen">
+                    <header className="bg-white border-b border-emerald-100 sticky top-0 z-10">
+                        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                                <div className="bg-emerald-500 p-2 rounded-lg"><Activity size={20} className="text-white" /></div>
+                                <h1 className="text-xl font-bold text-slate-800 tracking-tight">LabSim</h1>
+                                <span className="ml-2 text-xs font-medium bg-emerald-100 text-emerald-700 px-2 py-1 rounded-full">Day {Math.floor(tick / 24) + 1} - {String(tick % 24).padStart(2, '0')}:00</span>
+                            </div>
+                            <div className="flex items-center gap-4">
+                                <div className="flex items-center gap-1.5 bg-yellow-50 border border-yellow-200 px-3 py-1.5 rounded-lg mr-2"><Coins size={16} className="text-yellow-600" /><span className="font-bold text-yellow-700">{funds.toLocaleString()}</span></div>
+                                <button onClick={() => setIsRunning(!isRunning)} className={`text-sm font-medium px-4 py-2 rounded-lg transition-colors ${isRunning ? 'bg-amber-100 text-amber-700 hover:bg-amber-200' : 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'}`}>{isRunning ? '一時停止' : '再開'}</button>
+                                <div className="flex bg-slate-100 p-1 rounded-xl">
+                                    <button onClick={() => setView('DASHBOARD')} className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${view === 'DASHBOARD' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}><LayoutDashboard size={16} /> ダッシュボード</button>
+                                    {/* ★ 修正箇所2: 変更した MapIcon をボタンにセット */}
+                                    <button onClick={() => setView('VISUAL')} className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${view === 'VISUAL' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}><MapIcon size={16} /> ビジュアル</button>
+                                </div>
+                            </div>
+                        </div>
+                    </header>
+                    <main className="max-w-7xl mx-auto px-4 py-8">
+                        {view === 'DASHBOARD' ? (
+                            <Dashboard employees={employees} experiments={experiments} funds={funds} equipmentLevels={equipmentLevels} labLevel={labLevel} maxSlots={maxSlots} onAssign={handleAssign} onSetStatus={handleSetStatus} onUpgradeEquipment={handleUpgradeEquipment} onHireEmployee={handleHireEmployee} onUpgradeLab={handleUpgradeLab} />
+                        ) : (
+                            <VisualView employees={employees} experiments={experiments} equipmentLevels={equipmentLevels} labLevel={labLevel} />
+                        )}
+                    </main>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
